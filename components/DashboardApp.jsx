@@ -58,10 +58,13 @@ const colors = ["#315bea", "#14b86a", "#ffb020", "#ff4f6e", "#8a5cf6", "#14a7d6"
 export default function DashboardApp() {
   const [user, setUser] = useState(null);
   const [loadingUser, setLoadingUser] = useState(true);
+  const [showInitialSplash, setShowInitialSplash] = useState(true);
   const [view, setView] = useState("overview");
   const [data, setData] = useState(null);
   const [message, setMessage] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [loadingDashboard, setLoadingDashboard] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   async function loadUser() {
     try {
@@ -78,12 +81,19 @@ export default function DashboardApp() {
 
   async function loadDashboard() {
     if (!user) return;
-    const res = await fetch("/api/dashboard");
-    if (res.ok) setData(await res.json());
+    setLoadingDashboard(true);
+    try {
+      const res = await fetch("/api/dashboard");
+      if (res.ok) setData(await res.json());
+    } finally {
+      setLoadingDashboard(false);
+    }
   }
 
   useEffect(() => {
     loadUser();
+    const timer = window.setTimeout(() => setShowInitialSplash(false), 900);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -109,13 +119,19 @@ export default function DashboardApp() {
     event.target.value = "";
   }
 
+  async function refreshDashboard() {
+    setRefreshing(true);
+    await loadDashboard();
+    setRefreshing(false);
+  }
+
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     setUser(null);
     setData(null);
   }
 
-  if (loadingUser) return <div className="center-screen">Loading dashboard...</div>;
+  if (loadingUser || showInitialSplash) return <AppLoader />;
   if (!user) return <Login onLogin={setUser} />;
 
   const activeTitle = nav.find((item) => item.id === view)?.label || "Overview";
@@ -142,13 +158,6 @@ export default function DashboardApp() {
             );
           })}
         </nav>
-
-        <div className="hospital-card">
-          <Package size={32} />
-          <strong>Manipal Hospital Hebbal</strong>
-          <span>Pharmacy Department</span>
-          <small>Local prototype database</small>
-        </div>
       </aside>
 
       <main className="main">
@@ -163,10 +172,13 @@ export default function DashboardApp() {
 
           <div className="top-actions">
             <span className="date-chip"><CalendarDays size={16} /> Live data</span>
-            <button className="ghost-btn" onClick={loadDashboard}><RefreshCw size={16} /> Refresh</button>
+            <button className="ghost-btn" onClick={refreshDashboard} disabled={refreshing || loadingDashboard}>
+              {refreshing ? <InlineSpinner /> : <RefreshCw size={16} />}
+              Refresh
+            </button>
             {user.role === "ops" && (
               <label className={uploading ? "primary-btn disabled" : "primary-btn"}>
-                <UploadCloud size={17} />
+                {uploading ? <InlineSpinner light /> : <UploadCloud size={17} />}
                 {uploading ? "Importing..." : "Upload Excel/CSV"}
                 <input type="file" accept=".xlsx,.xls,.csv" onChange={handleUpload} hidden disabled={uploading} />
               </label>
@@ -184,7 +196,9 @@ export default function DashboardApp() {
 
         {message && <div className={message.includes("failed") || message.includes("Missing") ? "notice error" : "notice"}>{message}</div>}
 
-        {!data ? (
+        {loadingDashboard && !data ? (
+          <DashboardSkeleton />
+        ) : !data ? (
           <EmptyState user={user} />
         ) : (
           <>
@@ -201,21 +215,27 @@ function Login({ onLogin }) {
   const [email, setEmail] = useState("ops@hospital.test");
   const [password, setPassword] = useState("ops123");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
     setError("");
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password })
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setError(json.error || "Login failed");
-      return;
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Login failed");
+        return;
+      }
+      onLogin(json.user);
+    } finally {
+      setSubmitting(false);
     }
-    onLogin(json.user);
   }
 
   return (
@@ -224,10 +244,19 @@ function Login({ onLogin }) {
         <div className="login-mark"><ShieldPlus size={40} /></div>
         <h1>Hospital Pharmacy KPI Dashboard</h1>
         <p>Sign in to upload and analyze purchase, consumption and bounce data.</p>
-        <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-        <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} disabled={submitting} /></label>
+        <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={submitting} /></label>
         {error && <div className="notice error">{error}</div>}
-        <button className="primary-btn wide">Login</button>
+        <button className="primary-btn wide" disabled={submitting}>
+          {submitting ? <InlineSpinner light /> : <ShieldPlus size={17} />}
+          {submitting ? "Checking access..." : "Login"}
+        </button>
+        {submitting && (
+          <div className="login-skeleton" aria-hidden="true">
+            <span />
+            <span />
+          </div>
+        )}
         <div className="demo-users">
           <span>Ops: ops@hospital.test / ops123</span>
           <span>Manager: manager@hospital.test / manager123</span>
@@ -244,6 +273,82 @@ function EmptyState({ user }) {
       <h2>No dashboard data yet</h2>
       <p>{user.role === "ops" ? "Upload the Purchase, Consumption and Bounce Excel files to populate analytics." : "Ask an Ops user to upload the Excel files first."}</p>
     </section>
+  );
+}
+
+function AppLoader() {
+  return (
+    <div className="app-loader">
+      <div className="loader-card">
+        <div className="pulse-shield">
+          <ShieldPlus size={44} />
+          <span />
+        </div>
+        <strong>Preparing pharmacy intelligence</strong>
+        <p>Loading stock, purchase, consumption and bounce analytics</p>
+        <div className="loader-bars">
+          <i />
+          <i />
+          <i />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function InlineSpinner({ light = false }) {
+  return <span className={light ? "inline-spinner light" : "inline-spinner"} aria-hidden="true" />;
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="dashboard-grid skeleton-dashboard">
+      <section className="kpi-row">
+        {Array.from({ length: 5 }).map((_, index) => (
+          <div className="kpi-card skeleton-card" key={index}>
+            <div className="skeleton-line short" />
+            <div className="skeleton-line value" />
+            <div className="skeleton-line" />
+          </div>
+        ))}
+      </section>
+      <div className="panel trend-panel skeleton-panel">
+        <div className="skeleton-line title" />
+        <div className="skeleton-chart" />
+      </div>
+      <div className="panel category-panel skeleton-panel">
+        <div className="skeleton-line title" />
+        <div className="skeleton-donut" />
+        <div className="skeleton-line" />
+        <div className="skeleton-line" />
+      </div>
+      <div className="panel alerts-panel skeleton-panel">
+        <div className="skeleton-line title" />
+        {Array.from({ length: 4 }).map((_, index) => <div className="skeleton-line" key={index} />)}
+      </div>
+      <div className="panel fast-panel skeleton-panel">
+        <div className="skeleton-line title" />
+        <TableSkeleton columns={3} rows={5} compact />
+      </div>
+      <div className="panel bounce-panel skeleton-panel">
+        <div className="skeleton-line title" />
+        <div className="skeleton-bars" />
+      </div>
+    </div>
+  );
+}
+
+function TableSkeleton({ columns = 4, rows = 6, compact = false }) {
+  return (
+    <div className={compact ? "table-skeleton compact" : "table-skeleton"}>
+      {Array.from({ length: rows }).map((_, rowIndex) => (
+        <div className="skeleton-row" key={rowIndex}>
+          {Array.from({ length: columns }).map((_, colIndex) => (
+            <span key={colIndex} className={colIndex === 0 ? "wide" : ""} />
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -362,9 +467,14 @@ function formatKpiValue(kpi) {
 
 function DetailView({ view, data, user, onReload }) {
   const [reports, setReports] = useState(null);
+  const [loadingReports, setLoadingReports] = useState(false);
 
   useEffect(() => {
-    fetch("/api/reports").then((res) => res.json()).then(setReports);
+    setLoadingReports(true);
+    fetch("/api/reports")
+      .then((res) => res.json())
+      .then(setReports)
+      .finally(() => setLoadingReports(false));
   }, []);
 
   if (view === "settings") return <SettingsView data={data} user={user} onReload={onReload} />;
@@ -384,9 +494,9 @@ function DetailView({ view, data, user, onReload }) {
     <section className="panel full-panel">
       <div className="panel-head">
         <h2>{cfg.title}</h2>
-        <span>{cfg.rows.length} records</span>
+        <span>{loadingReports ? "Loading records..." : `${cfg.rows.length} records`}</span>
       </div>
-      <DataTable rows={cfg.rows} columns={cfg.columns} />
+      {loadingReports ? <TableSkeleton columns={cfg.columns.length} rows={8} /> : <DataTable rows={cfg.rows} columns={cfg.columns} />}
     </section>
   );
 }
@@ -414,6 +524,7 @@ function DataTable({ rows, columns, compact = false }) {
 function SettingsView({ data, user, onReload }) {
   const [thresholds, setThresholds] = useState(data.thresholds);
   const [status, setStatus] = useState("");
+  const [saving, setSaving] = useState(false);
   const readOnly = user.role !== "ops";
 
   function change(index, key, value) {
@@ -421,13 +532,18 @@ function SettingsView({ data, user, onReload }) {
   }
 
   async function save() {
-    const res = await fetch("/api/settings/thresholds", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ thresholds })
-    });
-    setStatus(res.ok ? "Thresholds updated." : "Only Ops users can update thresholds.");
-    await onReload();
+    setSaving(true);
+    try {
+      const res = await fetch("/api/settings/thresholds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ thresholds })
+      });
+      setStatus(res.ok ? "Thresholds updated." : "Only Ops users can update thresholds.");
+      await onReload();
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -446,7 +562,12 @@ function SettingsView({ data, user, onReload }) {
           </div>
         ))}
       </div>
-      {!readOnly && <button className="primary-btn" onClick={save}>Save Thresholds</button>}
+      {!readOnly && (
+        <button className="primary-btn" onClick={save} disabled={saving}>
+          {saving ? <InlineSpinner light /> : <Settings size={16} />}
+          {saving ? "Saving..." : "Save Thresholds"}
+        </button>
+      )}
       {status && <div className="notice">{status}</div>}
     </section>
   );
