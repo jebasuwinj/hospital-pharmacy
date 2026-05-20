@@ -20,7 +20,7 @@ export async function POST(request) {
 
   try {
     const parsed = await parseUpload(file);
-    const result = importRows({
+    const result = await importRows({
       fileName: file.name,
       fileType: parsed.fileType,
       rows: parsed.rows,
